@@ -202,6 +202,14 @@ def sensor_value(value):
     return int(value) if value.isdecimal() else 0
 
 
+def power_value(value):
+    try:
+        watts = float(value)
+    except ValueError:
+        return None
+    return watts if math.isfinite(watts) and watts >= 0 else None
+
+
 def stats(path, version):
     try:
         active = json.loads(path.with_name("stats.json").read_text())
@@ -211,17 +219,21 @@ def stats(path, version):
         return
 
     try:
-        sensors = {uuid: (sensor_value(temp), sensor_value(fan))
-                   for uuid, temp, fan in nvidia("uuid,temperature.gpu,fan.speed")}
+        sensors = {uuid: (sensor_value(temp), sensor_value(fan), power_value(power))
+                   for uuid, temp, fan, power in nvidia("uuid,temperature.gpu,fan.speed,power.draw")}
     except (OSError, subprocess.SubprocessError):
         sensors = {}
     now = time.monotonic()
     cards = active["cards"]
     # BPM emits stats every 30 seconds. Allow time for the next round and poll.
     hashrates = [card.get("hashrate", 0) if now - card.get("last_rate", 0) < 45 else 0 for card in cards]
-    readings = [sensors.get(card["uuid"], (0, 0)) for card in cards]
+    readings = [sensors.get(card["uuid"], (0, 0, None)) for card in cards]
+    power = [watts for _, _, watts in readings]
     data = {"hs": hashrates, "hs_units": "hs",
-            "temp": [temp for temp, _ in readings], "fan": [fan for _, fan in readings],
+            "temp": [temp for temp, _, _ in readings], "fan": [fan for _, fan, _ in readings],
+            "power_w": power,
+            "efficiency_th_per_w": [round(rate / 1e12 / watts, 4) if rate > 0 and watts else None
+                                     for rate, watts in zip(hashrates, power)],
             "bus_numbers": [card["bus"] for card in cards],
             "uptime": max(0, int(now - active["start"])), "ver": version, "algo": "pearlhash",
             "ar": [sum(card.get(field, 0) for card in cards) for field in ("accepted", "rejected")]}
