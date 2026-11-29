@@ -5,7 +5,7 @@ use crossbeam_channel::{bounded, Receiver, Sender};
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -161,6 +161,7 @@ impl Log {
             std::fs::create_dir_all(dir)?;
         }
         let mut file = std::fs::File::create(&path)?;
+        let save_artifacts = path != Path::new("/dev/null");
         let (tx, rx): (Sender<LogItem>, Receiver<LogItem>) = bounded(1024);
         let artifact_dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         let handle = std::thread::Builder::new().name("pearl-log".into()).spawn(move || {
@@ -170,7 +171,7 @@ impl Log {
                     file.flush()?;
                     let line = if json_output { row.to_string() } else { crate::console::format_event(&row) };
                     println!("{line}");
-                    if let Some(a) = artifact {
+                    if let Some(a) = artifact.filter(|_| save_artifacts) {
                         let tmp = artifact_dir.join("accepted-pool-proof.json.tmp");
                         std::fs::write(&tmp, serde_json::to_string_pretty(&a)? + "\n")?;
                         std::fs::rename(&tmp, artifact_dir.join("accepted-pool-proof.json"))?;

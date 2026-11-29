@@ -1,5 +1,6 @@
 # blackwell_pearl_miner (bpm)
 
+For HiveOS installation and packaging, see [Pearl HiveOS](HIVEOS.md).
 PearlHash pool miner for NVIDIA Blackwell GPUs with compute capability 12.0 (sm_120).
 The host program is written in Rust; the mining kernels are CUDA C++.
 
