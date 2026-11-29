@@ -269,6 +269,7 @@ pub fn network_worker(state: Arc<State>, rx: Receiver<Option<VerifiedShare>>, cf
                 }
             }
         })();
+        state.clear_job();
         match session {
             Ok(SessionEnd::Done) => return stats,
             Ok(SessionEnd::Failback) => {

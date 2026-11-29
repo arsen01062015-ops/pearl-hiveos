@@ -100,7 +100,7 @@ def update_card(card, row):
     elif event == "share":
         card["accepted"] = row.get("accepted_total", card.get("accepted", 0))
         card["rejected"] = row.get("rejected_total", card.get("rejected", 0))
-    elif event in {"disconnected", "pool_reconnect", "priority_pause", "error", "complete"}:
+    elif event in {"disconnected", "failback", "pool_reconnect", "priority_pause", "error", "complete"}:
         card["hashrate"] = 0
     else:
         return False
@@ -217,7 +217,8 @@ def stats(path, version):
         sensors = {}
     now = time.monotonic()
     cards = active["cards"]
-    hashrates = [card.get("hashrate", 0) if now - card.get("last_rate", 0) < 25 else 0 for card in cards]
+    # BPM emits stats every 30 seconds. Allow time for the next round and poll.
+    hashrates = [card.get("hashrate", 0) if now - card.get("last_rate", 0) < 45 else 0 for card in cards]
     readings = [sensors.get(card["uuid"], (0, 0)) for card in cards]
     data = {"hs": hashrates, "hs_units": "hs",
             "temp": [temp for temp, _ in readings], "fan": [fan for _, fan in readings],

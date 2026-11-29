@@ -14,7 +14,15 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 #[derive(Clone, Debug)]
 pub struct Generation {
     pub number: u64,
+    session: u64,
     pub job: Arc<PoolJob>,
+}
+
+#[derive(Default)]
+struct Jobs {
+    current: Option<Generation>,
+    next_number: u64,
+    session: u64,
 }
 
 /// Rolling (max 30 min) rate of transmitted shares: 2^256/(target+1) work per share.
@@ -62,7 +70,7 @@ pub struct Counters {
 }
 
 pub struct State {
-    latest: Mutex<Option<Generation>>,
+    jobs: Mutex<Jobs>,
     pub ready: AtomicBool,
     pub stop_mining: AtomicBool,
     pub abort: AtomicBool,
@@ -76,7 +84,7 @@ pub struct State {
 impl State {
     pub fn new() -> Arc<Self> {
         Arc::new(State {
-            latest: Mutex::new(None),
+            jobs: Mutex::new(Jobs::default()),
             ready: AtomicBool::new(false),
             stop_mining: AtomicBool::new(false),
             abort: AtomicBool::new(false),
@@ -88,29 +96,32 @@ impl State {
         })
     }
     pub fn update_job(&self, job: &PoolJob) -> Generation {
-        let mut g = self.latest.lock().unwrap();
-        match &*g {
-            Some(cur) if *cur.job == *job => cur.clone(),
-            cur => {
-                let number = cur.as_ref().map(|c| c.number + 1).unwrap_or(0);
-                let next = Generation { number, job: Arc::new(job.clone()) };
-                *g = Some(next.clone());
-                next
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(current) = &jobs.current {
+            if *current.job == *job {
+                return current.clone();
             }
         }
+        let next = Generation { number: jobs.next_number, session: jobs.session, job: Arc::new(job.clone()) };
+        jobs.next_number += 1;
+        jobs.current = Some(next.clone());
+        next
+    }
+    pub fn clear_job(&self) {
+        let mut jobs = self.jobs.lock().unwrap();
+        jobs.current = None;
+        jobs.session += 1;
     }
     pub fn job(&self) -> Option<Generation> {
-        self.latest.lock().unwrap().clone()
+        self.jobs.lock().unwrap().current.clone()
     }
     /// A superseded job stays submittable while the pool only refreshed the merkle part
     /// (pools may refresh the job at the same height and still accept such shares).
     pub fn submittable(&self, g: &Generation) -> bool {
-        let cur = self.latest.lock().unwrap();
-        match &*cur {
-            Some(c) if c.number == g.number => true,
-            Some(c) => self.submit_previous && g.job.same_work(&c.job),
-            None => false,
-        }
+        self.jobs.lock().unwrap().current.as_ref().is_some_and(|current|
+            current.session == g.session
+                && (current.number == g.number || (self.submit_previous && g.job.same_work(&current.job)))
+        )
     }
     pub fn counters(&self) -> Counters {
         *self.counters.lock().unwrap()
@@ -219,4 +230,32 @@ pub fn merge(parts: &[Value]) -> Value {
         }
     }
     Value::Object(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_invalidates_the_previous_sessions_proofs() {
+        let state = State::new();
+        let job = PoolJob {
+            job_id: "same-job-id".into(),
+            header: vec![0; 76],
+            raw_target: primitive_types::U256::one(),
+            cert_version: 3,
+        };
+        let previous = state.update_job(&job);
+        assert!(state.submittable(&previous));
+        assert_eq!(state.update_job(&job).number, previous.number);
+
+        state.clear_job();
+        assert!(state.job().is_none());
+        assert!(!state.submittable(&previous));
+
+        let current = state.update_job(&job);
+        assert_ne!(current.number, previous.number);
+        assert!(!state.submittable(&previous));
+        assert!(state.submittable(&current));
+    }
 }

@@ -315,7 +315,10 @@ fn mining_loop(
             wait_for_gpu(st)?;
             continue;
         }
-        let generation = state.job().context("no pool job")?;
+        let Some(generation) = state.job() else {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
         let setup = Instant::now();
         let job = MiningJob::new((*generation.job).clone(), profile)?;
         let nonce = a.nonce_start.unwrap_or_else(random_nonce);
