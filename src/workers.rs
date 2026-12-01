@@ -136,7 +136,13 @@ fn ack(state: &State, log: &Log, share: &VerifiedShare, response: &Value, roundt
         (c.accepted, c.rejected)
     };
     let job = &share.generation.job;
-    let rate = state.share_rate.lock().unwrap().snapshot();
+    let rate = {
+        let mut rates = state.share_rate.lock().unwrap();
+        if good {
+            rates.record_acceptance(share_work(job.raw_target), Instant::now());
+        }
+        rates.snapshot()
+    };
     let row = merge(&[
         rate,
         json!({"proof_compression":wire.proof_compression,"wire_proof_bytes":wire.wire_proof_bytes,
@@ -260,7 +266,7 @@ pub fn network_worker(state: Arc<State>, rx: Receiver<Option<VerifiedShare>>, cf
                     }
                     let (id, wire) = pool.submit(&share.generation.job.job_id, &share.proof, share.b64_len)?;
                     let sent = Instant::now();
-                    state.share_rate.lock().unwrap().record(share_work(share.bits), sent);
+                    state.share_rate.lock().unwrap().record_submission(share_work(share.generation.job.raw_target), sent);
                     pending.insert(id, (share, sent, wire));
                     stats.max_pending_seen = stats.max_pending_seen.max(pending.len());
                 }

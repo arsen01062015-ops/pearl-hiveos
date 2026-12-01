@@ -75,9 +75,10 @@ pub fn format_event(row: &Value) -> String {
                 title += " (stopped)";
             }
             let mut out = format!(
-                "{p}{title} | run time {} | compute {} TMAC/s\n           submitted {} TH/s | window {} (max 30 min) | {} shares in window\n           shares: {} accepted / {} rejected / {} stale",
-                duration(&row["seconds"]), number(&row["TMAC_wall_s"], 1), number(&row["submitted_TH_s_30m"], 1),
-                duration(&row["submitted_window_s"]), row["submitted_shares_30m"].as_u64().unwrap_or(0),
+                "{p}{title} | run time {} | compute {} TMAC/s\n           accepted {} TH/s | submitted {} TH/s | window {} (max 30 min) | {} accepted in window\n           shares: {} accepted / {} rejected / {} stale",
+                duration(&row["seconds"]), number(&row["TMAC_wall_s"], 1),
+                number(&row["accepted_TH_s_30m"], 1), number(&row["submitted_TH_s_30m"], 1),
+                duration(&row["submitted_window_s"]), row["accepted_shares_30m"].as_u64().unwrap_or(0),
                 row["accepted"].as_u64().unwrap_or(0), row["rejected"].as_u64().unwrap_or(0), row["stale"].as_u64().unwrap_or(0)
             );
             if row["pauses"].as_u64().unwrap_or(0) > 0 {

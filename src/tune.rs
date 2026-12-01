@@ -20,7 +20,7 @@ pub const MIN_GAIN: f64 = 0.0005;
 pub struct Options {
     /// Measure now (--tune), even if a stored result exists.
     pub tune: bool,
-    /// Measure if no stored result exists (--tune-only).
+    /// Measure if no stored result exists.
     pub if_missing: bool,
     /// Use the default variant without measuring.
     pub disabled: bool,

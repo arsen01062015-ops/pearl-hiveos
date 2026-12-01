@@ -111,9 +111,8 @@ pub fn compact_value(bits: u32) -> U256 {
 }
 
 /// Normalized hash work of one share: 2^256 / (target + 1).
-pub fn share_work(bits: u32) -> f64 {
-    let t = compact_value(bits);
-    let f = (0..4).rev().fold(0.0f64, |acc, i| acc * 18446744073709551616.0 + t.0[i] as f64);
+pub fn share_work(target: U256) -> f64 {
+    let f = (0..4).rev().fold(0.0f64, |acc, i| acc * 18446744073709551616.0 + target.0[i] as f64);
     2f64.powi(256) / (f + 1.0)
 }
 

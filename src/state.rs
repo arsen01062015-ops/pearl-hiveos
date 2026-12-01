@@ -25,40 +25,51 @@ struct Jobs {
     session: u64,
 }
 
-/// Rolling (max 30 min) rate of transmitted shares: 2^256/(target+1) work per share.
+/// Rolling (max 30 min) rates of submitted and pool-accepted work.
 pub struct ShareRate {
     start: Instant,
-    entries: VecDeque<(Instant, f64)>,
+    submitted: VecDeque<(Instant, f64)>,
+    accepted: VecDeque<(Instant, f64)>,
 }
 const WINDOW: f64 = 1800.0;
 impl ShareRate {
     pub fn new() -> Self {
-        ShareRate { start: Instant::now(), entries: VecDeque::new() }
+        ShareRate { start: Instant::now(), submitted: VecDeque::new(), accepted: VecDeque::new() }
     }
     pub fn reset(&mut self, start: Instant) {
         self.start = start;
-        self.entries.clear();
+        self.submitted.clear();
+        self.accepted.clear();
     }
-    fn expire(&mut self, now: Instant) {
-        while let Some((t, _)) = self.entries.front() {
+    fn expire(entries: &mut VecDeque<(Instant, f64)>, now: Instant) {
+        while let Some((t, _)) = entries.front() {
             if now.duration_since(*t).as_secs_f64() >= WINDOW {
-                self.entries.pop_front();
+                entries.pop_front();
             } else {
                 break;
             }
         }
     }
-    pub fn record(&mut self, work: f64, now: Instant) {
-        self.entries.push_back((now, work));
-        self.expire(now);
+    pub fn record_submission(&mut self, work: f64, now: Instant) {
+        self.submitted.push_back((now, work));
+        Self::expire(&mut self.submitted, now);
+    }
+    pub fn record_acceptance(&mut self, work: f64, now: Instant) {
+        self.accepted.push_back((now, work));
     }
     pub fn snapshot(&mut self) -> Value {
-        let now = Instant::now();
-        self.expire(now);
+        self.snapshot_at(Instant::now())
+    }
+    fn snapshot_at(&mut self, now: Instant) -> Value {
+        Self::expire(&mut self.submitted, now);
+        Self::expire(&mut self.accepted, now);
         let elapsed = now.duration_since(self.start).as_secs_f64().min(WINDOW);
-        let work: f64 = self.entries.iter().map(|(_, w)| w).sum();
-        json!({"submitted_TH_s_30m": if elapsed > 0.0 { work / elapsed / 1e12 } else { 0.0 },
-               "submitted_window_s": elapsed, "submitted_shares_30m": self.entries.len()})
+        let rate = |entries: &VecDeque<(Instant, f64)>| {
+            if elapsed > 0.0 { entries.iter().map(|(_, work)| work).sum::<f64>() / elapsed / 1e12 } else { 0.0 }
+        };
+        json!({"submitted_TH_s_30m": rate(&self.submitted), "accepted_TH_s_30m": rate(&self.accepted),
+               "submitted_window_s": elapsed, "submitted_shares_30m": self.submitted.len(),
+               "accepted_shares_30m": self.accepted.len()})
     }
 }
 
@@ -235,6 +246,29 @@ pub fn merge(parts: &[Value]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submitted_and_accepted_rates_use_only_work_inside_the_window() {
+        use std::time::Duration;
+
+        let start = Instant::now();
+        let mut rate = ShareRate::new();
+        rate.reset(start);
+        rate.record_submission(12e12, start + Duration::from_secs(1));
+        rate.record_submission(30e12, start + Duration::from_secs(2));
+        rate.record_acceptance(12e12, start + Duration::from_secs(3));
+
+        let snapshot = rate.snapshot_at(start + Duration::from_secs(6));
+        assert_eq!(snapshot["submitted_TH_s_30m"], json!(7.0));
+        assert_eq!(snapshot["accepted_TH_s_30m"], json!(2.0));
+        assert_eq!(snapshot["submitted_shares_30m"], 2);
+        assert_eq!(snapshot["accepted_shares_30m"], 1);
+
+        let snapshot = rate.snapshot_at(start + Duration::from_secs(1803));
+        assert_eq!(snapshot["submitted_window_s"], json!(1800.0));
+        assert_eq!(snapshot["submitted_shares_30m"], 0);
+        assert_eq!(snapshot["accepted_shares_30m"], 0);
+    }
 
     #[test]
     fn reconnect_invalidates_the_previous_sessions_proofs() {

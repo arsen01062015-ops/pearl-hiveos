@@ -56,10 +56,10 @@ def config(path):
                                 or any(type(index) is not int or index < 0 for index in indexes)
                                 or len(set(indexes)) != len(indexes)):
         raise ValueError("devices must be a nonempty list of distinct NVIDIA GPU indices")
-    tune = extra.get("tune", False)
+    tune = extra.get("tune", "auto")
     limit = extra.get("max_temp", 85)
-    if type(tune) is not bool or type(limit) is not int or not 1 <= limit <= 100:
-        raise ValueError("tune must be true or false and max_temp must be a temperature in °C")
+    if (tune != "auto" and type(tune) is not bool) or type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError('tune must be "auto", true or false and max_temp must be a temperature in °C')
 
     atomic_json(path, {"pools": pools, "wallet": wallet, "worker": text_env("WORKER_NAME") or "rig",
                        "devices": indexes, "tune": tune, "max_temp": limit})
@@ -104,6 +104,10 @@ def update_card(card, row):
         card["hashrate"] = 0
     else:
         return False
+    if event in {"stats", "share"} and (rate := row.get("accepted_TH_s_30m")) is not None:
+        card["accepted_ths_30m"] = rate
+        card["accepted_window_s"] = row.get("submitted_window_s", 0)
+        card["last_accepted_sample"] = time.monotonic()
     return True
 
 
@@ -126,7 +130,9 @@ def worker_args(binary, config, card, multiple):
                  "--max-temp", str(config["max_temp"]), "--device", "0",
                  "--json", "--log", "/dev/null"]
     arguments.extend("--pool=" + endpoint for endpoint in config["pools"])
-    if config["tune"]:
+    if config["tune"] == "auto":
+        arguments.append("--tune-if-missing")
+    elif config["tune"]:
         arguments.append("--tune")
     return arguments
 
@@ -229,11 +235,16 @@ def stats(path, version):
     hashrates = [card.get("hashrate", 0) if now - card.get("last_rate", 0) < 45 else 0 for card in cards]
     readings = [sensors.get(card["uuid"], (0, 0, None)) for card in cards]
     power = [watts for _, _, watts in readings]
+    fresh_accepted = [now - card.get("last_accepted_sample", 0) < 45 for card in cards]
     data = {"hs": hashrates, "hs_units": "hs",
             "temp": [temp for temp, _, _ in readings], "fan": [fan for _, fan, _ in readings],
             "power_w": power,
             "efficiency_th_per_w": [round(rate / 1e12 / watts, 4) if rate > 0 and watts else None
                                      for rate, watts in zip(hashrates, power)],
+            "accepted_ths_30m": [card.get("accepted_ths_30m") if fresh else None
+                                 for card, fresh in zip(cards, fresh_accepted)],
+            "accepted_window_s": [card.get("accepted_window_s") if fresh else None
+                                  for card, fresh in zip(cards, fresh_accepted)],
             "bus_numbers": [card["bus"] for card in cards],
             "uptime": max(0, int(now - active["start"])), "ver": version, "algo": "pearlhash",
             "ar": [sum(card.get(field, 0) for card in cards) for field in ("accepted", "rejected")]}

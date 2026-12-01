@@ -114,6 +114,9 @@ struct Cli {
     /// Time all kernel variants on this GPU, mine with the fastest and store the result
     #[arg(long, alias = "retune")]
     tune: bool,
+    /// Tune this GPU when there is no matching saved result, then start mining
+    #[arg(long, conflicts_with_all = ["tune", "no_tune", "kernel_variant"])]
+    tune_if_missing: bool,
     /// Ignore a stored tuning result and use the default kernel variant
     #[arg(long, conflicts_with_all = ["tune", "kernel_variant"])]
     no_tune: bool,
@@ -260,7 +263,7 @@ fn main() -> Result<()> {
     }
     let tune_opts = tune::Options {
         tune: cli.tune,
-        if_missing: cli.tune_only,
+        if_missing: cli.tune_only || cli.tune_if_missing,
         disabled: cli.no_tune,
         force: cli.kernel_variant.clone(),
         seconds: cli.tune_seconds,
